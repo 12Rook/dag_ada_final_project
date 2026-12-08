@@ -1,0 +1,1420 @@
+---
+title: "Data Management"
+author: "Dagmawi Shibeshi"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## 1. Load required packages
+
+```{r load-packages}
+library(readr)
+library(dplyr)
+```
+
+## 2. Verify data availability
+
+```{r check-data-files}
+getwd()
+list.files()
+list.files("Outcome data files")
+```
+## 3. Import baseline interview data (1982–1984)
+
+```{r import-baseline}
+baselinedata <- read_fwf(
+  "NHEFS82_DATA.txt",
+  fwf_positions(
+    start = c(1321, 1400, 4235, 4237, 4239),
+    end = c(1325, 1401, 4236, 4238, 4240),
+    col_names = c("SEQNUM", "G60", "FINTDMO",
+                  "FINTDDY", "FINTDYR")
+  )
+)
+
+# Verify imported data
+dim(baselinedata)
+head(baselinedata)
+```
+## 4. Import 1992 hospitalization data
+
+```{r import-hcfs92}
+hcfs92 <- read_fwf(
+  "NHEFS92_HCFS_DATA.txt",
+  fwf_positions(
+    start = c(1, 210, 212, 214, 240, 251, 262,
+              273, 284, 295, 306, 317, 328, 339),
+    end = c(5, 211, 213, 215, 245, 256, 267,
+            278, 289, 300, 311, 322, 333, 344),
+    col_names = c(
+      "SEQNUM", "MOADMIS", "DYADMIS", "YRADMIS",
+      "PRINDIAG", "SECDDIAG", "THRDDIAG", "FRTHDIAG",
+      "FFTHDIAG", "SXTHDIAG", "SVTHDIAG", "EGTHDIAG",
+      "NNTHDIAG", "TNTHDIAG"
+    )
+  )
+)
+
+# Verify imported hospitalization data
+dim(hcfs92)
+head(hcfs92)
+```
+## 5. Link hospitalization and baseline data
+
+```{r link-hcfs92}
+hcfs_linked <- merge(
+  hcfs92,
+  baselinedata[, c("SEQNUM", "G60", "FINTDMO",
+                   "FINTDDY", "FINTDYR")],
+  by = "SEQNUM",
+  all.x = TRUE,
+  sort = FALSE
+)
+
+# Retain records with baseline interview information
+hcfs_matched <- hcfs_linked[!is.na(hcfs_linked$FINTDYR), ]
+
+# Verify linkage
+dim(hcfs_linked)
+dim(hcfs_matched)
+```
+## 6. Construct baseline and admission dates
+
+```{r construct-dates}
+hcfs_matched$baseline_date <- as.Date(
+  paste(
+    1900 + as.numeric(hcfs_matched$FINTDYR),
+    hcfs_matched$FINTDMO,
+    hcfs_matched$FINTDDY,
+    sep = "-"
+  ),
+  format = "%Y-%m-%d"
+)
+
+hcfs_matched$admission_date <- as.Date(
+  paste(
+    1900 + as.numeric(hcfs_matched$YRADMIS),
+    hcfs_matched$MOADMIS,
+    hcfs_matched$DYADMIS,
+    sep = "-"
+  ),
+  format = "%Y-%m-%d"
+)
+
+# Verify constructed dates
+summary(hcfs_matched$baseline_date)
+summary(hcfs_matched$admission_date)
+```
+## 7. Identify CHD hospitalizations
+
+```{r identify-chd92}
+diag_vars <- c(
+  "PRINDIAG", "SECDDIAG", "THRDDIAG", "FRTHDIAG",
+  "FFTHDIAG", "SXTHDIAG", "SVTHDIAG", "EGTHDIAG",
+  "NNTHDIAG", "TNTHDIAG"
+)
+
+hcfs_matched$CHD_stay <- apply(
+  hcfs_matched[, diag_vars],
+  1,
+  function(x) any(substr(x, 1, 3) %in%
+                    as.character(410:414), na.rm = TRUE)
+)
+
+# Verify CHD classification
+table(hcfs_matched$CHD_stay, useNA = "ifany")
+```
+## 8. Classify CHD by timing of hospitalization
+
+```{r classify-chd92}
+# Identify participants with CHD on or before baseline
+pre_CHD_ids <- unique(
+  hcfs_matched$SEQNUM[
+    hcfs_matched$CHD_stay &
+    hcfs_matched$admission_date <= hcfs_matched$baseline_date
+  ]
+)
+
+# Identify participants with CHD after baseline
+post_CHD_ids <- unique(
+  hcfs_matched$SEQNUM[
+    hcfs_matched$CHD_stay &
+    hcfs_matched$admission_date > hcfs_matched$baseline_date
+  ]
+)
+
+# Verify participant counts
+length(na.omit(pre_CHD_ids))
+length(na.omit(post_CHD_ids))
+```
+## 9. Identify incident CHD from 1992 hospitalization data
+
+```{r incident-chd92}
+# Identify participants with CHD both before and after baseline
+intersect(pre_CHD_ids, post_CHD_ids)
+
+# Exclude participants with pre-existing CHD
+incident_CHD_ids <- setdiff(post_CHD_ids, pre_CHD_ids)
+
+# Verify the number of incident CHD participants
+length(incident_CHD_ids)
+```
+## 10. Import 1982–1984 hospitalization data
+
+```{r}
+hcfs8284 <- read.fwf(
+  "Outcome data files/HCFS 82-84 data.txt",
+  widths = c(
+    5, 204, 2, 2, 2, 24,
+    6, 5, 6, 5, 6, 5, 6, 5, 6, 5,
+    6, 5, 6, 5, 6, 5, 6, 5, 6
+  ),
+  col.names = c(
+    "SEQNUM", "skip1",
+    "MOADMIS", "DYADMIS", "YRADMIS", "skip2",
+    "PRINDIAG", "skip3",
+    "SECDDIAG", "skip4",
+    "THRDDIAG", "skip5",
+    "FRTHDIAG", "skip6",
+    "FFTHDIAG", "skip7",
+    "SXTHDIAG", "skip8",
+    "SVTHDIAG", "skip9",
+    "EGTHDIAG", "skip10",
+    "NNTHDIAG", "skip11",
+    "TNTHDIAG"
+  ),
+  colClasses = "character"
+)
+
+# Remove unnecessary columns
+hcfs8284 <- hcfs8284[, !grepl("^skip", names(hcfs8284))]
+
+# Verify imported data
+dim(hcfs8284)
+head(hcfs8284)
+```
+## 11. Identify CHD in 1982–1984 hospitalization data
+
+```{r}
+# Construct admission dates
+hcfs8284$admission_date <- as.Date(
+  paste0(
+    "19", hcfs8284$YRADMIS, "-",
+    hcfs8284$MOADMIS, "-",
+    hcfs8284$DYADMIS
+  ),
+  format = "%Y-%m-%d"
+)
+
+# Remove extra spaces from diagnosis codes
+hcfs8284[diag_vars] <- lapply(
+  hcfs8284[diag_vars],
+  trimws
+)
+
+# Identify CHD-related hospitalizations
+# A hospitalization was classified as CHD-related if any of the 10 recorded diagnoses (one primary and nine additional diagnoses) had an ICD-9 code beginning with 410–414.
+hcfs8284$CHD_stay <- apply(
+  hcfs8284[, diag_vars],
+  1,
+  function(x) any(substr(x, 1, 3) %in%
+                    as.character(410:414), na.rm = TRUE)
+)
+
+# Verify CHD classification
+table(hcfs8284$CHD_stay, useNA = "ifany")
+```
+## 12. Link 1982–1984 hospitalization records with baseline data
+
+```{r}
+# Construct baseline interview dates
+baselinedata$baseline_date <- as.Date(
+  paste0(
+    "19", baselinedata$FINTDYR, "-",
+    baselinedata$FINTDMO, "-",
+    baselinedata$FINTDDY
+  ),
+  format = "%Y-%m-%d"
+)
+
+# Link hospitalization records with baseline interview dates
+hcfs8284_linked <- merge(
+  hcfs8284,
+  baselinedata[, c("SEQNUM", "baseline_date")],
+  by = "SEQNUM",
+  all.x = TRUE
+)
+
+# Verify linkage
+dim(hcfs8284_linked)
+
+# Check records without a baseline interview date
+sum(is.na(hcfs8284_linked$baseline_date))
+
+# Count unique participants
+length(unique(hcfs8284_linked$SEQNUM))
+```
+## 13. Classify CHD by hospitalization timing (1982–1984)
+
+```{r}
+# Count participants with CHD before or on baseline
+length(unique(
+  hcfs8284_linked$SEQNUM[
+    hcfs8284_linked$CHD_stay &
+    !is.na(hcfs8284_linked$baseline_date) &
+    hcfs8284_linked$admission_date <= hcfs8284_linked$baseline_date
+  ]
+))
+
+# Count participants with CHD after baseline
+length(unique(
+  hcfs8284_linked$SEQNUM[
+    hcfs8284_linked$CHD_stay &
+    !is.na(hcfs8284_linked$baseline_date) &
+    hcfs8284_linked$admission_date > hcfs8284_linked$baseline_date
+  ]
+))
+
+# Count CHD participants without a linked baseline date
+length(unique(
+  hcfs8284_linked$SEQNUM[
+    hcfs8284_linked$CHD_stay &
+    is.na(hcfs8284_linked$baseline_date)
+  ]
+))
+```
+## 14. Import 1986 hospitalization data
+
+```{r}
+hcfs86 <- read.fwf(
+  "Outcome data files/HCFS 86 data.txt",
+  widths = c(
+    5, 204, 2, 2, 2, 24,
+    6, 5, 6, 5, 6, 5, 6, 5, 6, 5,
+    6, 5, 6, 5, 6, 5, 6, 5, 6
+  ),
+  col.names = c(
+    "SEQNUM", "skip1",
+    "MOADMIS", "DYADMIS", "YRADMIS", "skip2",
+    "PRINDIAG", "skip3",
+    "SECDDIAG", "skip4",
+    "THRDDIAG", "skip5",
+    "FRTHDIAG", "skip6",
+    "FFTHDIAG", "skip7",
+    "SXTHDIAG", "skip8",
+    "SVTHDIAG", "skip9",
+    "EGTHDIAG", "skip10",
+    "NNTHDIAG", "skip11",
+    "TNTHDIAG"
+  ),
+  colClasses = "character"
+)
+
+# Remove unnecessary columns
+hcfs86 <- hcfs86[, !grepl("^skip", names(hcfs86))]
+
+# Verify imported data
+dim(hcfs86)
+head(hcfs86)
+```
+## 15. Identify CHD in 1986 hospitalization data
+
+```{r}
+# Remove extra spaces from diagnosis codes
+hcfs86[diag_vars] <- lapply(
+  hcfs86[diag_vars],
+  trimws
+)
+
+# Construct admission dates
+hcfs86$admission_date <- as.Date(
+  paste0(
+    "19", hcfs86$YRADMIS, "-",
+    hcfs86$MOADMIS, "-",
+    hcfs86$DYADMIS
+  ),
+  format = "%Y-%m-%d"
+)
+
+# Identify CHD using ICD-9 codes 410–414
+# across all 10 diagnosis fields
+hcfs86$CHD_stay <- apply(
+  hcfs86[, diag_vars],
+  1,
+  function(x) any(substr(x, 1, 3) %in%
+                    as.character(410:414), na.rm = TRUE)
+)
+
+# Verify CHD classification
+table(hcfs86$CHD_stay, useNA = "ifany")
+```
+
+## 16. Link 1986 hospitalization records with baseline data
+
+```{r}
+# Link hospitalization records with baseline interview dates
+hcfs86_linked <- merge(
+  hcfs86,
+  baselinedata[, c("SEQNUM", "baseline_date")],
+  by = "SEQNUM",
+  all.x = TRUE
+)
+
+# Verify linkage
+dim(hcfs86_linked)
+
+# Check records without baseline dates
+sum(is.na(hcfs86_linked$baseline_date))
+
+# Count unique participants
+length(unique(hcfs86_linked$SEQNUM))
+```
+
+## 17. Classify CHD by hospitalization timing (1986)
+
+```{r}
+# Identify participants with CHD before or on baseline
+pre_CHD_86 <- unique(
+  hcfs86_linked$SEQNUM[
+    hcfs86_linked$CHD_stay &
+    !is.na(hcfs86_linked$baseline_date) &
+    hcfs86_linked$admission_date <= hcfs86_linked$baseline_date
+  ]
+)
+
+# Identify participants with CHD after baseline
+post_CHD_86 <- unique(
+  hcfs86_linked$SEQNUM[
+    hcfs86_linked$CHD_stay &
+    !is.na(hcfs86_linked$baseline_date) &
+    hcfs86_linked$admission_date > hcfs86_linked$baseline_date
+  ]
+)
+
+# Verify participant counts
+length(pre_CHD_86)
+length(post_CHD_86)
+
+# Identify participants with CHD both before and after baseline
+length(intersect(pre_CHD_86, post_CHD_86))
+```
+## 18. Identify incident CHD from 1986 records
+
+```{r}
+# Identify pre-existing CHD from 1982–1984 records
+pre_CHD_8284 <- unique(
+  hcfs8284_linked$SEQNUM[
+    hcfs8284_linked$CHD_stay &
+    !is.na(hcfs8284_linked$baseline_date) &
+    hcfs8284_linked$admission_date <= hcfs8284_linked$baseline_date
+  ]
+)
+
+# Combine pre-existing CHD from both datasets
+pre_CHD_all_sofar <- union(
+  pre_CHD_8284,
+  pre_CHD_86
+)
+
+# Identify incident CHD in 1986
+incident_CHD_86 <- setdiff(
+  post_CHD_86,
+  pre_CHD_all_sofar
+)
+
+# Verify participant counts
+length(pre_CHD_8284)
+length(pre_CHD_all_sofar)
+length(incident_CHD_86)
+```
+## 19. Import 1987 hospitalization data
+
+```{r}
+hcfs87 <- read.fwf(
+  "Outcome data files/HCFS 87 data.txt",
+  widths = c(
+    5, 204, 2, 2, 2, 24,
+    6, 5, 6, 5, 6, 5, 6, 5, 6, 5,
+    6, 5, 6, 5, 6, 5, 6, 5, 6
+  ),
+  col.names = c(
+    "SEQNUM", "skip1",
+    "MOADMIS", "DYADMIS", "YRADMIS", "skip2",
+    "PRINDIAG", "skip3",
+    "SECDDIAG", "skip4",
+    "THRDDIAG", "skip5",
+    "FRTHDIAG", "skip6",
+    "FFTHDIAG", "skip7",
+    "SXTHDIAG", "skip8",
+    "SVTHDIAG", "skip9",
+    "EGTHDIAG", "skip10",
+    "NNTHDIAG", "skip11",
+    "TNTHDIAG"
+  ),
+  colClasses = "character"
+)
+
+# Remove unnecessary columns
+hcfs87 <- hcfs87[, !grepl("^skip", names(hcfs87))]
+
+# Verify imported data
+dim(hcfs87)
+head(hcfs87)
+```
+
+## 20. Identify CHD in 1987 hospitalization data
+
+```{r}
+# Remove extra spaces from diagnosis codes
+hcfs87[diag_vars] <- lapply(
+  hcfs87[diag_vars],
+  trimws
+)
+
+# Construct admission dates
+hcfs87$admission_date <- as.Date(
+  paste0(
+    "19", hcfs87$YRADMIS, "-",
+    hcfs87$MOADMIS, "-",
+    hcfs87$DYADMIS
+  ),
+  format = "%Y-%m-%d"
+)
+
+# Identify CHD using ICD-9 codes 410–414
+# across all 10 diagnosis fields
+hcfs87$CHD_stay <- apply(
+  hcfs87[, diag_vars],
+  1,
+  function(x) any(substr(x, 1, 3) %in%
+                    as.character(410:414), na.rm = TRUE)
+)
+
+# Verify CHD classification
+table(hcfs87$CHD_stay, useNA = "ifany")
+```
+## 21. Link 1987 hospitalization records with baseline data
+
+```{r}
+# Link hospitalization records with baseline interview dates
+hcfs87_linked <- merge(
+  hcfs87,
+  baselinedata[, c("SEQNUM", "baseline_date")],
+  by = "SEQNUM",
+  all.x = TRUE
+)
+
+# Verify linkage
+dim(hcfs87_linked)
+
+# Check records without baseline dates
+sum(is.na(hcfs87_linked$baseline_date))
+
+# Count unique participants
+length(unique(hcfs87_linked$SEQNUM))
+```
+## 22. Classify CHD by timing of hospitalization
+
+```{r}
+# Identify participants with CHD on or before baseline
+pre_CHD_87 <- unique(
+  hcfs87_linked$SEQNUM[
+    hcfs87_linked$CHD_stay &
+    !is.na(hcfs87_linked$baseline_date) &
+    hcfs87_linked$admission_date <= hcfs87_linked$baseline_date
+  ]
+)
+
+# Identify participants with CHD after baseline
+post_CHD_87 <- unique(
+  hcfs87_linked$SEQNUM[
+    hcfs87_linked$CHD_stay &
+    !is.na(hcfs87_linked$baseline_date) &
+    hcfs87_linked$admission_date > hcfs87_linked$baseline_date
+  ]
+)
+
+# Verify participant counts
+length(pre_CHD_87)
+length(post_CHD_87)
+```
+## 23. Identify incident CHD from 1987 records
+
+```{r}
+# Combine pre-existing CHD across waves through 1987
+pre_CHD_all_through87 <- union(
+  pre_CHD_all_sofar,
+  pre_CHD_87
+)
+
+# Identify incident CHD in 1987
+incident_CHD_87 <- setdiff(
+  post_CHD_87,
+  pre_CHD_all_through87
+)
+
+# Verify participant counts
+length(pre_CHD_all_through87)
+length(incident_CHD_87)
+```
+## 24. Combine incident CHD from 1986 and 1987
+
+```{r}
+# Combine incident CHD across both waves
+incident_CHD_through87 <- union(
+  incident_CHD_86,
+  incident_CHD_87
+)
+
+# Count unique participants with incident CHD
+length(incident_CHD_through87)
+
+# Check participants identified in both waves
+length(intersect(
+  incident_CHD_86,
+  incident_CHD_87
+))
+```
+## 25. Combine CHD information across all four waves
+
+```{r}
+# Combine pre-existing CHD across all waves
+pre_CHD_all <- union(
+  pre_CHD_all_through87,
+  pre_CHD_ids
+)
+
+# Identify incident CHD from 1992 records
+incident_CHD_92 <- setdiff(
+  post_CHD_ids,
+  pre_CHD_all
+)
+
+# Combine incident CHD across follow-up waves
+incident_CHD_all <- union(
+  incident_CHD_through87,
+  incident_CHD_92
+)
+
+# Verify participant counts
+length(pre_CHD_all)
+length(incident_CHD_92)
+length(incident_CHD_all)
+```
+## 26. Create baseline cohort and identify prevalent CHD
+
+```{r}
+# Create the analytical dataset
+analysis_data <- baselinedata
+
+# Identify participants with pre-existing CHD
+analysis_data$prevalent_CHD <- ifelse(
+  analysis_data$SEQNUM %in% pre_CHD_all,
+  1,
+  0
+)
+
+# Verify prevalent CHD classification
+table(analysis_data$prevalent_CHD)
+```
+## 27. Extract and link 1992 follow-up information
+
+```{r}
+# Extract interview completion and tracing status
+interv92_followup <- read.fwf(
+  "Outcome data files/INTERV 92 data.txt",
+  widths = c(5, 183, 2, 23, 2),
+  col.names = c(
+    "SEQNUM", "skip1", "MAINRSLT",
+    "skip2", "TRACSTAT"
+  ),
+  colClasses = "character"
+)
+
+# Retain relevant variables
+interv92_followup <- interv92_followup[, c(
+  "SEQNUM", "MAINRSLT", "TRACSTAT"
+)]
+
+# Verify extracted information
+dim(interv92_followup)
+
+table(
+  interv92_followup$MAINRSLT,
+  interv92_followup$TRACSTAT,
+  useNA = "ifany"
+)
+
+# Identify participants represented in the 1992 follow-up file
+analysis_data$followup_92 <- ifelse(
+  analysis_data$SEQNUM %in% interv92_followup$SEQNUM,
+  1,
+  0
+)
+
+# Verify follow-up status
+table(analysis_data$followup_92)
+
+table(
+  analysis_data$prevalent_CHD,
+  analysis_data$followup_92
+)
+```
+## 28. Construct initial incident CHD outcome
+
+```{r}
+# Identify incident CHD cases without 1992 interview records
+incident_no_followup <- analysis_data$SEQNUM[
+  analysis_data$SEQNUM %in% incident_CHD_all &
+  analysis_data$followup_92 == 0
+]
+
+length(incident_no_followup)
+
+# Identify followed participants without CHD
+nonincident_followed <- analysis_data$SEQNUM[
+  analysis_data$prevalent_CHD == 0 &
+  !(analysis_data$SEQNUM %in% incident_CHD_all) &
+  analysis_data$followup_92 == 1
+]
+
+# Initialize outcome as missing
+analysis_data$incident_CHD <- NA_integer_
+
+# Assign documented incident CHD cases
+analysis_data$incident_CHD[
+  analysis_data$SEQNUM %in% incident_CHD_all
+] <- 1
+
+# Assign participants without documented incident CHD
+analysis_data$incident_CHD[
+  analysis_data$SEQNUM %in% nonincident_followed
+] <- 0
+
+# Verify outcome classification
+table(analysis_data$incident_CHD, useNA = "ifany")
+```
+### 29. Extract Covariates 
+# 29.1 Extract age and sex
+
+```{r}
+# Read baseline interview records
+baseline_raw <- readLines("NHEFS82_DATA.txt")
+
+# Extract birth information
+birth_data <- data.frame(
+  SEQNUM = substr(baseline_raw, 4225, 4229),
+  birth_month = substr(baseline_raw, 4247, 4248),
+  birth_year = substr(baseline_raw, 4251, 4252)
+)
+
+# Convert birth year to four digits
+birth_data$birth_year_full <- ifelse(
+  as.numeric(birth_data$birth_year) <= 50,
+  1900 + as.numeric(birth_data$birth_year),
+  ifelse(
+    as.numeric(birth_data$birth_year) >= 95,
+    1800 + as.numeric(birth_data$birth_year),
+    NA_real_
+  )
+)
+
+# Verify participant alignment
+stopifnot(
+  identical(birth_data$SEQNUM, baselinedata$SEQNUM)
+)
+
+birth_data$baseline_date <- baselinedata$baseline_date
+
+# Calculate age at baseline
+birth_data$age_baseline <-
+  as.numeric(format(birth_data$baseline_date, "%Y")) -
+  birth_data$birth_year_full -
+  (as.numeric(format(birth_data$baseline_date, "%m")) <
+     as.numeric(birth_data$birth_month))
+
+# Extract sex
+birth_data$sex <- substr(baseline_raw, 4253, 4253)
+
+# Verify extracted variables
+summary(birth_data$age_baseline)
+table(birth_data$sex, useNA = "ifany")
+```
+### 29.2 Extract smoking status and education
+
+```{r}
+# Extract smoking information
+birth_data$L1 <- substr(baseline_raw, 1991, 1991)
+birth_data$L2a <- substr(baseline_raw, 1992, 1992)
+
+# Classify smoking status
+birth_data$smoking_status <- NA_character_
+
+birth_data$smoking_status[
+  birth_data$L1 == "2"
+] <- "Never"
+
+birth_data$smoking_status[
+  birth_data$L1 == "1" & birth_data$L2a == "2"
+] <- "Former"
+
+birth_data$smoking_status[
+  birth_data$L1 == "1" & birth_data$L2a == "1"
+] <- "Current"
+
+# Extract education
+birth_data$education_raw <- substr(baseline_raw, 4314, 4315)
+
+# Recode education into four categories
+birth_data$education <- NA_character_
+
+birth_data$education[birth_data$education_raw %in%
+  c("10", "21", "22", "23", "24", "25", "26",
+    "27", "28", "31", "32", "33")] <- "Less than 12th grade"
+
+birth_data$education[
+  birth_data$education_raw == "34"
+] <- "12th grade"
+
+birth_data$education[
+  birth_data$education_raw %in% c("41", "42", "43")
+] <- "Some college"
+
+birth_data$education[
+  birth_data$education_raw %in% c("44", "45")
+] <- "Fourth year college or graduate"
+
+# Verify distributions
+table(birth_data$smoking_status, useNA = "ifany")
+table(birth_data$education, useNA = "ifany")
+```
+### 29.3 Extract income and dietary intake
+
+```{r}
+# Extract household income
+birth_data$income_raw <- substr(baseline_raw, 4261, 4262)
+
+# Categorize household income
+birth_data$income <- case_when(
+  birth_data$income_raw %in% sprintf("%02d", 1:6) ~ "Under $10,000",
+  birth_data$income_raw %in% sprintf("%02d", 7:9) ~ "$10,000-$24,999",
+  birth_data$income_raw %in% c("10", "11") ~ "$25,000-$49,999",
+  birth_data$income_raw %in% c("12", "13", "14") ~ "$50,000 and above",
+  TRUE ~ NA_character_
+)
+
+# Extract fruit and vegetable consumption
+birth_data$fruitveg_amount_raw <- substr(baseline_raw, 2365, 2366)
+birth_data$fruitveg_period_raw <- substr(baseline_raw, 2367, 2367)
+
+# Convert consumption to weekly frequency
+birth_data$fruitveg_weekly <- case_when(
+  birth_data$fruitveg_amount_raw == "96" ~ 0,
+
+  birth_data$fruitveg_amount_raw == "00" &
+    birth_data$fruitveg_period_raw == "1" ~ 3.5,
+
+  birth_data$fruitveg_amount_raw == "00" &
+    birth_data$fruitveg_period_raw == "2" ~ 0.5,
+
+  birth_data$fruitveg_amount_raw %in% sprintf("%02d", 1:54) &
+    birth_data$fruitveg_period_raw == "1" ~
+    as.numeric(birth_data$fruitveg_amount_raw) * 7,
+
+  birth_data$fruitveg_amount_raw %in% sprintf("%02d", 1:54) &
+    birth_data$fruitveg_period_raw == "2" ~
+    as.numeric(birth_data$fruitveg_amount_raw),
+
+  TRUE ~ NA_real_
+)
+
+# Verify distributions
+table(birth_data$income, useNA = "ifany")
+summary(birth_data$fruitveg_weekly)
+```
+### 29.4 Extract physical activity
+
+```{r}
+# Extract physical activity variables
+birth_data$walking_raw <- substr(baseline_raw, 3047, 3047)
+birth_data$recreational_raw <- substr(baseline_raw, 3048, 3048)
+birth_data$nonrecreational_raw <- substr(baseline_raw, 3049, 3049)
+
+# Recode recreational physical activity
+birth_data$recreational_activity <- case_when(
+  birth_data$recreational_raw == "1" ~ "Much exercise",
+  birth_data$recreational_raw == "2" ~ "Moderate exercise",
+  birth_data$recreational_raw == "3" ~ "Little or no exercise",
+  TRUE ~ NA_character_
+)
+
+# Recode nonrecreational physical activity
+birth_data$nonrecreational_activity <- case_when(
+  birth_data$nonrecreational_raw == "1" ~ "Very active",
+  birth_data$nonrecreational_raw == "2" ~ "Moderately active",
+  birth_data$nonrecreational_raw == "3" ~ "Quite inactive",
+  TRUE ~ NA_character_
+)
+
+# Verify distributions
+table(birth_data$walking_raw, useNA = "ifany")
+table(birth_data$recreational_activity, useNA = "ifany")
+table(birth_data$nonrecreational_activity, useNA = "ifany")
+```
+### 29.5 Extract and clean weight
+
+```{r}
+# Extract measured and self-reported weight
+birth_data$weight_raw <- substr(baseline_raw, 4150, 4152)
+birth_data$weight2_raw <- substr(baseline_raw, 4153, 4155)
+birth_data$weight_self_raw <- substr(baseline_raw, 1862, 1864)
+
+# Prioritize valid measured weight
+birth_data$weight_lb <- ifelse(
+  birth_data$weight_raw %in% sprintf("%03d", 69:300),
+  as.numeric(birth_data$weight_raw),
+  ifelse(
+    birth_data$weight2_raw %in% sprintf("%03d", 69:300),
+    as.numeric(birth_data$weight2_raw),
+    NA_real_
+  )
+)
+
+# Use valid self-reported weight when measured weight is unavailable
+birth_data$weight_final_lb <- ifelse(
+  !is.na(birth_data$weight_lb),
+  birth_data$weight_lb,
+  ifelse(
+    birth_data$weight_self_raw %in% sprintf("%03d", 60:480) &
+    !(birth_data$weight_raw == "995" &
+      as.numeric(birth_data$weight_self_raw) < 301),
+    as.numeric(birth_data$weight_self_raw),
+    NA_real_
+  )
+)
+
+# Identify the source of weight measurement
+birth_data$weight_source <- ifelse(
+  is.na(birth_data$weight_final_lb), "Missing",
+  ifelse(
+    birth_data$weight_raw %in% sprintf("%03d", 69:300),
+    "First measured",
+    ifelse(
+      birth_data$weight2_raw %in% sprintf("%03d", 69:300),
+      "Second measured",
+      "Self-reported"
+    )
+  )
+)
+
+# Convert pounds to kilograms
+birth_data$weight_kg <- birth_data$weight_final_lb * 0.45359237
+
+# Verify weight and measurement source
+summary(birth_data$weight_kg)
+table(birth_data$weight_source, useNA = "ifany")
+```
+### 29.6 Extract and clean height (1971–1975)
+
+```{r}
+# Read NHANES I examination data
+height_raw <- readLines("DU4111.txt")
+
+# Extract participant ID and height
+height_data <- data.frame(
+  SEQNUM = substr(height_raw, 1, 5),
+  height_raw = substr(height_raw, 266, 269)
+)
+
+# Convert height to numeric
+height_data$height_numeric <- as.numeric(
+  height_data$height_raw
+)
+
+# Convert valid height measurements to meters
+height_data$height_m <- ifelse(
+  height_data$height_numeric >= 516 &
+  height_data$height_numeric <= 2050,
+  height_data$height_numeric / 1000,
+  NA_real_
+)
+
+# Extract height imputation indicator
+height_data$height_imputation <- substr(height_raw, 273, 273)
+
+# Verify extracted data
+dim(height_data)
+sum(duplicated(height_data$SEQNUM))
+summary(height_data$height_m)
+table(height_data$height_imputation, useNA = "ifany")
+```
+## 30. Combine hospitalization records across all waves
+
+```{r}
+# Construct admission dates for all 1992 hospitalization records
+hcfs92$admission_date <- as.Date(
+  sprintf(
+    "%04d-%02d-%02d",
+    1900 + as.numeric(hcfs92$YRADMIS),
+    as.numeric(hcfs92$MOADMIS),
+    as.numeric(hcfs92$DYADMIS)
+  ),
+  format = "%Y-%m-%d"
+)
+
+# Identify CHD across all 10 diagnosis fields
+hcfs92$CHD_stay <- apply(
+  hcfs92[, diag_vars],
+  1,
+  function(x) any(
+    substr(trimws(x), 1, 3) %in%
+      as.character(410:414)
+  )
+)
+
+# Combine hospitalization records from all four waves
+hcfs_all_waves <- rbind(
+  hcfs8284[, c("SEQNUM", "admission_date", "CHD_stay")],
+  hcfs86[, c("SEQNUM", "admission_date", "CHD_stay")],
+  hcfs87[, c("SEQNUM", "admission_date", "CHD_stay")],
+  hcfs92[, c("SEQNUM", "admission_date", "CHD_stay")]
+)
+
+# Verify combined dataset
+dim(hcfs_all_waves)
+
+# Check CHD classification and admission date availability
+table(
+  hcfs_all_waves$CHD_stay,
+  is.na(hcfs_all_waves$admission_date),
+  useNA = "ifany"
+)
+```
+## 31. Extract vital status information
+
+```{r}
+# Extract baseline vital status
+vital82 <- read_fwf(
+  "NHEFS82_DATA.txt",
+  fwf_positions(
+    start = c(1, 4263),
+    end = c(5, 4263),
+    col_names = c("SEQNUM", "CURVITST")
+  ),
+  col_types = "cc"
+)
+
+# Link baseline vital status to analysis dataset
+analysis_data <- analysis_data %>%
+  left_join(vital82, by = "SEQNUM")
+
+# Extract 1992 vital status and last-known-alive dates
+vital92 <- read_fwf(
+  "outcome data files/Vital stat 92 Data.txt",
+  fwf_positions(
+    start = c(12, 189, 191, 193, 195),
+    end = c(16, 190, 192, 194, 196),
+    col_names = c(
+      "SEQNUM", "VTLST92", "DLKAMO92",
+      "DLKADY92", "DLKAYR92"
+    )
+  ),
+  col_types = "ccccc"
+)
+
+# Verify imported and linked data
+dim(vital82)
+dim(vital92)
+table(analysis_data$CURVITST, useNA = "ifany")
+table(vital92$VTLST92, useNA = "ifany")
+```
+## 32. Extract mortality information
+
+```{r}
+# Extract cause of death and death date variables
+mortality92 <- read_fwf(
+  "outcome data files/Vital stat 92 Data.txt",
+  fwf_positions(
+    start = c(12, 53, 61, 63, 65),
+    end = c(16, 56, 62, 64, 66),
+    col_names = c(
+      "SEQNUM", "UNCAUDTH", "DTDTHMO",
+      "DTDTHDY", "DTDTHYR"
+    )
+  ),
+  col_types = "ccccc"
+)
+
+# Construct death dates using valid date components
+mortality92 <- mortality92 %>%
+  mutate(
+    death_date92 = as.Date(
+      if_else(
+        DTDTHMO %in% sprintf("%02d", 1:12) &
+        DTDTHDY %in% sprintf("%02d", 1:31) &
+        DTDTHYR %in% as.character(71:93),
+        paste0("19", DTDTHYR, "-", DTDTHMO, "-", DTDTHDY),
+        NA_character_
+      )
+    )
+  )
+
+# Verify mortality data
+dim(mortality92)
+head(mortality92)
+summary(mortality92$death_date92)
+```
+## 33. Recover missing outcomes and follow-up time
+
+### 33.1 Resolve participants with vital status 99
+
+```{r}
+resolved_555 <- analysis_data %>%
+  filter(
+    followup_92 == 0,
+    prevalent_CHD == 0,
+    is.na(incident_CHD),
+    CURVITST == "1"
+  ) %>%
+  inner_join(vital92, by = "SEQNUM") %>%
+  filter(VTLST92 == "99") %>%
+  left_join(mortality92, by = "SEQNUM") %>%
+  mutate(
+    CHD_event = as.integer(
+      !is.na(UNCAUDTH) &
+      suppressWarnings(as.numeric(UNCAUDTH)) >= 4100 &
+      suppressWarnings(as.numeric(UNCAUDTH)) < 4150
+    ),
+    followup_days = as.numeric(
+      death_date92 - baseline_date
+    )
+  )
+
+# Verify recovered outcomes and follow-up time
+resolved_555 %>%
+  summarise(
+    total = n(),
+    CHD_events = sum(CHD_event == 1),
+    censored = sum(CHD_event == 0),
+    missing_followup = sum(is.na(followup_days)),
+    invalid_followup = sum(followup_days <= 0, na.rm = TRUE)
+  )
+```
+### 33.2 Resolve participants with remaining vital status codes
+
+```{r}
+# Recover outcomes and follow-up time
+resolved_remaining <- analysis_data %>%
+  filter(
+    prevalent_CHD == 0,
+    is.na(incident_CHD),
+    CURVITST == "1"
+  ) %>%
+  inner_join(vital92, by = "SEQNUM") %>%
+  filter(VTLST92 %in% c("03", "01", "04", "05", "06")) %>%
+  left_join(mortality92, by = "SEQNUM") %>%
+  mutate(
+    last_alive = as.Date(
+      paste0("19", DLKAYR92, "-", DLKAMO92, "-", DLKADY92),
+      format = "%Y-%m-%d"
+    ),
+    CHD_event = as.integer(
+      VTLST92 == "03" &
+      substr(UNCAUDTH, 1, 3) %in% as.character(410:414)
+    ),
+    end_date = if_else(
+      VTLST92 == "03", death_date92, last_alive
+    ),
+    followup_days = as.numeric(end_date - baseline_date)
+  ) %>%
+  filter(VTLST92 != "04" | followup_days > 0)
+
+# Verify recovery by vital status
+resolved_remaining %>% count(VTLST92)
+
+# Combine all recovered participants
+resolved_1319 <- bind_rows(
+  resolved_555 %>% select(SEQNUM, CHD_event, followup_days),
+  resolved_remaining %>% select(SEQNUM, CHD_event, followup_days)
+)
+
+# Verify combined dataset
+nrow(resolved_1319)
+sum(duplicated(resolved_1319$SEQNUM))
+table(resolved_1319$CHD_event, useNA = "ifany")
+```
+## 34. Update CHD outcomes and define multivitamin exposure
+
+```{r}
+# Merge recovered outcomes and follow-up times
+analysis_data_final <- merge(
+  analysis_data,
+  resolved_1319,
+  by = "SEQNUM",
+  all.x = TRUE,
+  sort = FALSE
+)
+
+# Update previously missing CHD outcomes
+analysis_data_final$incident_CHD <- ifelse(
+  is.na(analysis_data_final$incident_CHD),
+  analysis_data_final$CHD_event,
+  analysis_data_final$incident_CHD
+)
+
+# Define regular multivitamin use
+analysis_data_final$multivitamin_use <- ifelse(
+  analysis_data_final$G60 %in% sprintf("%02d", 1:10), 1,
+  ifelse(
+    analysis_data_final$G60 %in% c("00", "96"), 0,
+    NA_integer_
+  )
+)
+
+# Verify outcome and exposure distributions
+table(analysis_data_final$incident_CHD, useNA = "ifany")
+table(analysis_data_final$multivitamin_use, useNA = "ifany")
+```
+## 35. Complete follow-up time calculation
+
+```{r}
+# Identify eligible participants with missing follow-up time
+pending_followup <- analysis_data_final %>%
+  filter(
+    prevalent_CHD == 0,
+    CURVITST == "1",
+    !is.na(multivitamin_use),
+    !is.na(incident_CHD),
+    is.na(followup_days)
+  )
+
+# Calculate follow-up time for incident CHD cases
+resolved_1051 <- hcfs_all_waves %>%
+  filter(CHD_stay, !is.na(admission_date)) %>%
+  inner_join(
+    pending_followup %>%
+      filter(incident_CHD == 1) %>%
+      select(SEQNUM, baseline_date),
+    by = "SEQNUM"
+  ) %>%
+  group_by(SEQNUM) %>%
+  summarise(
+    CHD_event = 1,
+    followup_days = as.numeric(
+      min(admission_date) - first(baseline_date)
+    ),
+    .groups = "drop"
+  )
+
+# Calculate follow-up time for participants without CHD
+resolved_noncases <- pending_followup %>%
+  filter(incident_CHD == 0) %>%
+  inner_join(vital92, by = "SEQNUM") %>%
+  filter(VTLST92 %in% c("01", "03")) %>%
+  left_join(mortality92, by = "SEQNUM") %>%
+  mutate(
+    last_alive = as.Date(
+      paste0("19", DLKAYR92, "-", DLKAMO92, "-", DLKADY92),
+      format = "%Y-%m-%d"
+    ),
+    end_date = if_else(
+      VTLST92 == "03", death_date92, last_alive
+    ),
+    CHD_event = 0,
+    followup_days = as.numeric(end_date - baseline_date)
+  )
+
+# Retain deceased non-cases for subsequent CHD mortality correction
+ids_544 <- resolved_noncases$SEQNUM[
+  resolved_noncases$VTLST92 == "03"
+]
+
+# Combine all recovered follow-up information
+resolved_all <- bind_rows(
+  resolved_1319,
+  resolved_1051,
+  resolved_noncases %>% select(SEQNUM, CHD_event, followup_days)
+)
+
+# Update follow-up time in the main dataset
+analysis_data_final$followup_days <- resolved_all$followup_days[
+  match(analysis_data_final$SEQNUM, resolved_all$SEQNUM)
+]
+
+# Verify follow-up time
+nrow(resolved_all)
+sum(duplicated(resolved_all$SEQNUM))
+summary(resolved_all$followup_days)
+```
+## 36. Construct eligible cohort and correct CHD deaths
+
+```{r}
+# # Retain participants without pre-existing CHD who have eligible interview status, known exposure and outcome, and valid follow-up time
+final_analytic_data <- analysis_data_final %>%
+  filter(
+    prevalent_CHD == 0,
+    CURVITST == "1",
+    !is.na(multivitamin_use),
+    !is.na(incident_CHD),
+    !is.na(followup_days),
+    followup_days > 0
+  )
+
+# Identify CHD deaths using ICD-9 codes 410–414
+CHD_death_ids <- mortality92$SEQNUM[
+  substr(mortality92$UNCAUDTH, 1, 3) %in%
+    as.character(410:414)
+]
+
+# Identify CHD deaths previously classified as censored
+ids_CHD_correction <- final_analytic_data$SEQNUM[
+  final_analytic_data$incident_CHD == 0 &
+  final_analytic_data$SEQNUM %in% CHD_death_ids
+]
+
+# # Reclassify these participants as incident CHD cases in both datasets
+analysis_data_final$incident_CHD[
+  analysis_data_final$SEQNUM %in% ids_CHD_correction
+] <- 1
+
+final_analytic_data$incident_CHD[
+  final_analytic_data$SEQNUM %in% ids_CHD_correction
+] <- 1
+
+# Verify eligible cohort and corrected outcomes
+nrow(final_analytic_data)
+length(ids_CHD_correction)
+table(final_analytic_data$incident_CHD)
+```
+## 37. Merge covariates and calculate BMI
+
+```{r}
+# Define adjustment covariates
+covariates <- c(
+  "age_baseline", "sex", "education", "income",
+  "smoking_status", "fruitveg_weekly",
+  "recreational_activity", "nonrecreational_activity"
+)
+
+# Link covariates, weight and height
+final_analytic_BMI <- final_analytic_data %>%
+  left_join(
+    birth_data %>%
+      select(SEQNUM, all_of(covariates), weight_kg, weight_source),
+    by = "SEQNUM"
+  ) %>%
+  left_join(
+    height_data %>%
+      select(SEQNUM, height_m, height_imputation),
+    by = "SEQNUM"
+  ) %>%
+  mutate(BMI = weight_kg / height_m^2)
+
+# Construct final complete-case dataset
+final_complete_BMI <- final_analytic_BMI[
+  complete.cases(final_analytic_BMI[c(covariates, "BMI")]),
+]
+
+# Verify final datasets
+nrow(final_analytic_BMI)
+nrow(final_complete_BMI)
+summary(final_complete_BMI$BMI)
+
+table(
+  final_complete_BMI$multivitamin_use,
+  final_complete_BMI$incident_CHD
+)
+```
+## 38. Final dataset validation
+
+```{r}
+# Identify eligible participants classified as having no incident CHD
+censored <- final_analytic_BMI %>%
+  filter(incident_CHD == 0)
+
+# Confirm that all known CHD deaths and post-baseline CHD hospitalizations have been classified as events
+c(
+  misclassified_CHD_deaths = sum(
+    censored$SEQNUM %in% CHD_death_ids
+  ),
+  misclassified_CHD_hospitalizations = sum(
+    hcfs_all_waves$CHD_stay &
+    hcfs_all_waves$SEQNUM %in% censored$SEQNUM &
+    hcfs_all_waves$admission_date >
+      censored$baseline_date[
+        match(hcfs_all_waves$SEQNUM, censored$SEQNUM)
+      ],
+    na.rm = TRUE
+  )
+)
+
+# Confirm that the complete-case cohort has no duplicate participants or missing analytical variables
+c(
+  duplicate_IDs = sum(duplicated(final_complete_BMI$SEQNUM)),
+  missing_values = sum(
+    is.na(final_complete_BMI[
+      c(covariates, "BMI", "multivitamin_use",
+        "incident_CHD", "followup_days")
+    ])
+  ),
+  invalid_followup = sum(final_complete_BMI$followup_days <= 0)
+)
+
+# Document missing covariate values in the eligible cohort
+colSums(is.na(final_analytic_BMI[c(covariates, "BMI")]))
+```
+## 39. Document participant selection and save analytical datasets
+
+```{r}
+# Document the number of participants remaining after each exclusion
+flow0 <- analysis_data_final
+flow1 <- subset(flow0, prevalent_CHD == 0)
+flow2 <- subset(flow1, CURVITST == "1")
+flow3 <- subset(flow2, !is.na(multivitamin_use))
+flow4 <- subset(flow3, !is.na(incident_CHD))
+flow5 <- subset(flow4, !is.na(followup_days) & followup_days > 0)
+
+flow_counts <- c(
+  Starting_population = nrow(flow0),
+  CHD_free = nrow(flow1),
+  Eligible_interview = nrow(flow2),
+  Known_exposure = nrow(flow3),
+  Known_outcome = nrow(flow4),
+  Valid_followup = nrow(flow5),
+  Complete_covariates = sum(complete.cases(
+    final_analytic_BMI[c(covariates)]
+  )),
+  Final_population = nrow(final_complete_BMI)
+)
+
+flow_counts
+
+# Prepare datasets for primary and multiple imputation analyses
+prepared <- list(
+  final_complete_BMI = final_complete_BMI,
+  final_analytic_BMI = final_analytic_BMI,
+  birth_data = birth_data[, c("SEQNUM", "walking_raw")],
+  covariates = covariates,
+  flow_counts = flow_counts
+)
+
+# Save analytical datasets for use in the separate analysis RMD
+dir.create("data", showWarnings = FALSE)
+saveRDS(prepared, "data/nhefs_prepared.rds")
+
+# Confirm that the analytical data file was saved
+file.exists("data/nhefs_prepared.rds")
+```
+
+
+
+
+
+
+
+
+

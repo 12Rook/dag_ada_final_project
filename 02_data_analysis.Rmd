@@ -1,0 +1,953 @@
+---
+title: "02_Data Analysis"
+author: "Dagmawi"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## 1. Load prepared analytical datasets
+
+```{r}
+library(dplyr)
+
+# Import the datasets saved during data management
+prepared <- readRDS("data/nhefs_prepared.rds")
+
+# Retrieve the complete-case cohort for the primary analysis
+final_complete_BMI <- prepared$final_complete_BMI
+
+# Retrieve the eligible cohort for sensitivity analyses
+final_analytic_BMI <- prepared$final_analytic_BMI
+
+# Retrieve the covariate list and cohort selection counts
+covariates <- prepared$covariates
+flow_counts <- prepared$flow_counts
+
+# Confirm the number of participants in both cohorts
+nrow(final_complete_BMI)
+nrow(final_analytic_BMI)
+```
+## 2. Descriptive statistics
+
+```{r}
+# Count participants with and without incident CHD by multivitamin use
+table(
+  final_complete_BMI$multivitamin_use,
+  final_complete_BMI$incident_CHD
+)
+
+# Calculate the percentage developing CHD within each exposure group
+prop.table(
+  table(
+    final_complete_BMI$multivitamin_use,
+    final_complete_BMI$incident_CHD
+  ),
+  margin = 1
+) * 100
+
+# Examine the distributions of continuous covariates
+par(mfrow = c(1, 3))
+
+hist(final_complete_BMI$age_baseline,
+     main = "Age Distribution",
+     xlab = "Age (years)",
+     col = "lightblue",
+     breaks = 20)
+
+hist(final_complete_BMI$fruitveg_weekly,
+     main = "Fruit and Vegetable Consumption",
+     xlab = "Weekly consumption",
+     col = "lightgreen",
+     breaks = 30)
+
+hist(final_complete_BMI$BMI,
+     main = "BMI Distribution",
+     xlab = "BMI (kg/m²)",
+     col = "lightblue",
+     breaks = 30)
+
+# Restore the default plot layout
+par(mfrow = c(1, 1))
+```
+
+## 3. Table 1: Baseline characteristics
+
+```{r}
+library(gtsummary)
+
+# Label exposure and sex categories and order socioeconomic variables
+table1 <- final_complete_BMI |>
+  mutate(
+    multivitamin_use = factor(
+      multivitamin_use,
+      levels = c(0, 1),
+      labels = c("Nonregular users", "Regular users")
+    ),
+    sex = factor(
+      sex,
+      levels = c(1, 2),
+      labels = c("Male", "Female")
+    ),
+    education = factor(
+      education,
+      levels = c(
+        "Less than 12th grade",
+        "12th grade",
+        "Some college",
+        "Fourth year college or graduate"
+      )
+    ),
+    income = factor(
+      income,
+      levels = c(
+        "Under $10,000",
+        "$10,000-$24,999",
+        "$25,000-$49,999",
+        "$50,000 and above"
+      )
+    ),
+    nonrecreational_activity = factor(
+      nonrecreational_activity,
+      levels = c(
+        "Quite inactive",
+        "Moderately active",
+        "Very active"
+      )
+    )
+  ) |>
+  # Summarize baseline characteristics by multivitamin use
+  tbl_summary(
+    by = multivitamin_use,
+    include = all_of(c(covariates, "BMI")),
+    label = list(
+      age_baseline ~ "Age (years)",
+      sex ~ "Sex",
+      education ~ "Educational attainment",
+      income ~ "Household income",
+      smoking_status ~ "Smoking status",
+      fruitveg_weekly ~ "Fruit and vegetable consumption (weekly)",
+      recreational_activity ~ "Recreational physical activity",
+      nonrecreational_activity ~ "Nonrecreational physical activity",
+      BMI ~ "BMI (kg/m²)"
+    ),
+    statistic = list(
+      all_continuous() ~ "{mean} ({sd})",
+      all_categorical() ~ "{n} ({p}%)"
+    ),
+    digits = list(
+      all_continuous() ~ 1,
+      all_categorical() ~ c(0, 1)
+    ),
+    missing = "no"
+  ) |>
+  # Add an overall column for the entire analytical cohort
+  add_overall()
+
+# Display Table 1
+table1
+```
+
+## 4. Table 2: Distribution of incident CHD
+
+```{r}
+# Assign descriptive labels to exposure and outcome categories
+table2 <- final_complete_BMI |>
+  mutate(
+    multivitamin_use = factor(
+      multivitamin_use,
+      levels = c(0, 1),
+      labels = c("Nonregular users", "Regular users")
+    ),
+    incident_CHD = factor(
+      incident_CHD,
+      levels = c(0, 1),
+      labels = c("Censored", "Incident CHD")
+    )
+  ) |>
+  # Summarize CHD outcomes within each exposure group
+  tbl_summary(
+    by = multivitamin_use,
+    include = incident_CHD,
+    label = incident_CHD ~ "CHD outcome",
+    type = incident_CHD ~ "categorical",
+    statistic = all_categorical() ~ "{n} ({p}%)",
+    digits = all_categorical() ~ c(0, 1),
+    missing = "no"
+  ) |>
+  add_overall()
+
+# Display Table 2
+table2
+```
+
+## 5. Kaplan-Meier survival analysis
+
+```{r}
+library(survival)
+library(survminer)
+
+# Estimate CHD-free survival probabilities by multivitamin use
+km_model <- survfit(
+  Surv(followup_days, incident_CHD) ~ multivitamin_use,
+  data = final_complete_BMI
+)
+
+# Display a summary of the Kaplan-Meier survival estimates
+km_model
+
+# Plot CHD-free survival curves with 95% confidence intervals
+km_plot <- ggsurvplot(
+  km_model,
+  data = final_complete_BMI,
+  conf.int = TRUE,
+  conf.int.alpha = 0.15,
+  censor = FALSE,
+  risk.table = TRUE,
+  pval = TRUE,
+  xscale = 365.25,
+  break.time.by = 365.25 * 2,
+  xlab = "Follow-up time (years)",
+  ylab = "CHD-free survival probability",
+  legend.title = "Multivitamin use",
+  legend.labs = c("Nonregular users", "Regular users"),
+  palette = c("red", "blue"),
+  risk.table.height = 0.25,
+  ggtheme = ggplot2::theme_minimal()
+)
+
+# Display the survival curves and numbers at risk
+print(km_plot)
+```
+## 6. Log-rank test
+
+```{r}
+# Test whether CHD-free survival differs between multivitamin use groups
+logrank_test <- survdiff(
+  Surv(followup_days, incident_CHD) ~ multivitamin_use,
+  data = final_complete_BMI
+)
+
+# Display observed and expected events, chi-square statistic and p-value
+logrank_test
+```
+## 7. Cox regression: Model 1 - Crude association
+
+```{r}
+# Estimate the unadjusted association between multivitamin use and incident CHD
+cox_model1 <- coxph(
+  Surv(followup_days, incident_CHD) ~ multivitamin_use,
+  data = final_complete_BMI,
+  ties = "efron"
+)
+
+# Display the hazard ratio, 95% confidence interval and p-value
+summary(cox_model1)
+```
+## 8. Cox regression: Model 2 - Demographic and socioeconomic adjustment
+
+```{r}
+# Estimate the association after adjusting for demographic and socioeconomic factors
+cox_model2_linear <- coxph(
+  Surv(followup_days, incident_CHD) ~
+    multivitamin_use +
+    age_baseline +
+    factor(sex) +
+    education +
+    income,
+  data = final_complete_BMI,
+  ties = "efron"
+)
+
+# Display adjusted hazard ratios, confidence intervals and p-values
+summary(cox_model2_linear)
+```
+### 8.1. Assess the linearity of age using Box-Tidwell test
+
+```{r}
+# Use the Box-Tidwell test to assess the linearity of age with the log hazard of CHD
+cox_model2_age_BT <- update(
+  cox_model2_linear,
+  . ~ . + I(age_baseline * log(age_baseline))
+)
+
+# Examine the statistical significance of the Box-Tidwell term
+summary(cox_model2_age_BT)
+```
+### 8.2. Address age nonlinearity using a natural cubic spline
+
+```{r}
+library(lmtest)
+
+# Allow the association between age and log hazard to be nonlinear
+cox_model2_age_spline <- update(
+  cox_model2_linear,
+  . ~ . - age_baseline + splines::ns(age_baseline, df = 3)
+)
+
+# Test whether modeling age as a spline significantly improves model fit
+lrtest(cox_model2_linear, cox_model2_age_spline)
+
+# Display the results of Model 2 with age modeled as a spline
+summary(cox_model2_age_spline)
+```
+
+## 9. Cox regression: Model 3 - Fully adjusted model
+
+```{r}
+# Extend Model 2 by adjusting for lifestyle factors and BMI
+cox_model3 <- update(
+  cox_model2_age_spline,
+  . ~ . +
+    smoking_status +
+    fruitveg_weekly +
+    recreational_activity +
+    nonrecreational_activity +
+    BMI
+)
+
+# Display fully adjusted hazard ratios, confidence intervals and p-values
+summary(cox_model3)
+```
+### 9.1. Assess linearity of dietary consumption and BMI using the Box-Tidwell test
+
+```{r}
+# Assess linearity of fruit and vegetable consumption, accounting for zero values
+cox_model3_fruitveg_BT <- update(
+  cox_model3,
+  . ~ . + I(fruitveg_weekly *
+    log(ifelse(fruitveg_weekly == 0, 1, fruitveg_weekly)))
+)
+
+# Display the Box-Tidwell test result for dietary consumption
+tail(summary(cox_model3_fruitveg_BT)$coefficients, 1)
+
+# Assess linearity of BMI with the log hazard of CHD
+cox_model3_BMI_BT <- update(
+  cox_model3,
+  . ~ . + I(BMI * log(BMI))
+)
+
+# Display the Box-Tidwell test result for BMI
+tail(summary(cox_model3_BMI_BT)$coefficients, 1)
+```
+### 9.2. Reassess the linearity of age in the fully adjusted model(for confirmation)
+
+```{r}
+# Replace the age spline with a linear age term
+cox_model3_age_linear <- update(
+  cox_model3,
+  . ~ . - splines::ns(age_baseline, df = 3) + age_baseline
+)
+
+# Test whether age has a nonlinear relationship with the log hazard of CHD
+cox_model3_age_BT <- update(
+  cox_model3_age_linear,
+  . ~ . + I(age_baseline * log(age_baseline))
+)
+
+# Display the Box-Tidwell test result for age
+tail(summary(cox_model3_age_BT)$coefficients, 1)
+```
+## 10. Compare Cox regression model fit
+
+```{r}
+# Assess whether adjustment for demographic and socioeconomic factors improves model fit
+lrtest(cox_model1, cox_model2_age_spline)
+
+# Assess whether further adjustment for lifestyle factors and BMI improves model fit
+lrtest(cox_model2_age_spline, cox_model3)
+```
+## 11. Cox regression model diagnostics
+
+### 11.1. Assess influential observations using DFBETA residuals
+
+```{r, fig.width=12, fig.height=10}
+# Identify observations that disproportionately influence the regression coefficients
+ggcoxdiagnostics(
+  cox_model3,
+  type = "dfbeta",
+  sline = TRUE,
+  ggtheme = ggplot2::theme_bw()
+)
+```
+### 11.2. Assess the impact of the most influential observation on the exposure estimate
+
+```{r}
+# Extract DFBETA residuals for multivitamin use
+dfbeta_MV <- residuals(cox_model3, type = "dfbeta")[
+  , which(names(coef(cox_model3)) == "multivitamin_use")
+]
+
+# Identify the observation with the greatest influence on the exposure coefficient
+influential_id <- which.max(abs(dfbeta_MV))
+
+# Refit Model 3 without the most influential observation
+cox_model3_influence <- update(
+  cox_model3,
+  data = final_complete_BMI[-influential_id, ]
+)
+
+# Compare the multivitamin hazard ratios before and after exclusion
+c(
+  Original = exp(coef(cox_model3)["multivitamin_use"]),
+  After_exclusion = exp(coef(cox_model3_influence)["multivitamin_use"])
+)
+```
+### 11.3. Assess proportional hazards using log-log survival curves
+
+```{r}
+# Visually assess whether the hazards are proportional between multivitamin use groups
+plot(
+  km_model,
+  fun = "cloglog",
+  col = c("red", "blue"),
+  lty = c(1, 2),
+  xlab = "Follow-up time (days)",
+  ylab = "log(-log(S(t)))",
+  main = "Log-log survival curves by multivitamin use"
+)
+
+legend(
+  "topleft",
+  legend = c("Nonregular users", "Regular users"),
+  col = c("red", "blue"),
+  lty = c(1, 2),
+  bty = "n"
+)
+```
+### 11.4. Test the proportional hazards assumption using Schoenfeld residuals
+
+```{r}
+# Test the proportional hazards assumption in the unadjusted model
+ph_model1 <- cox.zph(cox_model1)
+ph_model1
+
+# Test the proportional hazards assumption in the demographically adjusted model
+ph_model2 <- cox.zph(cox_model2_age_spline)
+ph_model2
+
+# Test the proportional hazards assumption in the fully adjusted model
+ph_model3 <- cox.zph(cox_model3)
+ph_model3
+```
+### 11.5. Graphically assess the proportional hazards assumption
+
+```{r}
+# Examine whether the multivitamin use coefficient changes over follow-up time
+ggcoxzph(
+  ph_model3,
+  var = "multivitamin_use"
+)
+
+# Examine how the BMI coefficient changes over follow-up time
+ggcoxzph(
+  ph_model3,
+  var = "BMI"
+)
+```
+## 12. Address the proportional hazards violation
+
+### 12.1. Fit an extended Cox regression model with a time-varying BMI coefficient
+
+```{r}
+# Allow the association between baseline BMI and CHD hazard to change over follow-up time
+cox_model3_BMI_time <- update(
+  cox_model3,
+  . ~ . + tt(BMI),
+  tt = function(x, t, ...) {
+    x * (t / 365.25)
+  }
+)
+
+# Display the extended Cox regression model results
+summary(cox_model3_BMI_time)
+```
+### 12.2. Assess whether the time-varying BMI coefficient improves model fit
+
+```{r}
+# Compare Model 3 before and after introducing the BMI-time interaction
+lrtest(cox_model3, cox_model3_BMI_time)
+```
+### 12.3. Reassess proportional hazards for multivitamin use in the extended model
+
+```{r}
+# Test whether the multivitamin use coefficient changes over time after accounting for the BMI-time interaction
+cox_model3_MV_time <- update(
+  cox_model3_BMI_time,
+  . ~ . + tt(multivitamin_use)
+)
+
+# Display the multivitamin-time interaction test result
+summary(cox_model3_MV_time)$coefficients["tt(multivitamin_use)", ]
+```
+## 13. Assess effect modification by sex
+
+```{r}
+# Introduce an interaction between multivitamin use and sex
+cox_sex_interaction <- update(
+  cox_model3_BMI_time,
+  . ~ . + multivitamin_use:factor(sex)
+)
+
+# Test whether the association between multivitamin use and CHD differs by sex
+lrtest(cox_model3_BMI_time, cox_sex_interaction)
+```
+## 14. Complete-case sensitivity analyses
+
+### 14.1. Model age as a categorical variable
+
+```{r}
+# Create age categories in a separate dataset without modifying the primary analytical dataset
+age_category_data_BMI <- final_complete_BMI %>%
+  mutate(
+    age_group = cut(
+      age_baseline,
+      breaks = c(32, 45, 55, 65, 75, Inf),
+      labels = c("32-44", "45-54", "55-64", "65-74", "75+"),
+      right = FALSE
+    )
+  )
+
+# Verify age categories and check for missing values
+table(age_category_data_BMI$age_group, useNA = "ifany")
+
+# Replace the age spline with categorical age in the final model
+cox_model3_age_categorical <- update(
+  cox_model3_BMI_time,
+  . ~ . - splines::ns(age_baseline, df = 3) + age_group,
+  data = age_category_data_BMI
+)
+
+# Display the multivitamin hazard ratio and 95% confidence interval
+summary(cox_model3_age_categorical)$conf.int["multivitamin_use", ]
+```
+### 14.2. Exclude extreme fruit and vegetable consumption values
+
+```{r}
+# Count participants reporting more than 70 fruit and vegetable consumption occasions per week
+sum(final_complete_BMI$fruitveg_weekly > 70)
+
+# Refit the primary model after excluding extreme dietary consumption values
+cox_model3_fruitveg_sensitivity <- update(
+  cox_model3_BMI_time,
+  subset = fruitveg_weekly <= 70
+)
+
+# Display the multivitamin hazard ratio and 95% confidence interval
+summary(cox_model3_fruitveg_sensitivity)$conf.int["multivitamin_use", ]
+```
+### 14.3. Exclude extreme BMI values
+
+```{r}
+# Count participants with extreme BMI values
+sum(final_complete_BMI$BMI < 15 | final_complete_BMI$BMI > 60)
+
+# Refit the primary model after excluding extreme BMI values
+cox_model3_BMI_sensitivity <- update(
+  cox_model3_BMI_time,
+  subset = BMI >= 15 & BMI <= 60
+)
+
+# Display the multivitamin hazard ratio and 95% confidence interval
+summary(cox_model3_BMI_sensitivity)$conf.int["multivitamin_use", ]
+```
+### 14.4. Restrict analysis to participants with measured weight
+
+```{r}
+# Examine the distribution of weight measurement sources
+table(final_complete_BMI$weight_source)
+
+# Refit the primary model using only participants with directly measured weight
+cox_model3_measured_weight <- update(
+  cox_model3_BMI_time,
+  subset = weight_source %in% c("First measured", "Second measured")
+)
+
+# Display the multivitamin hazard ratio and 95% confidence interval
+summary(cox_model3_measured_weight)$conf.int["multivitamin_use", ]
+```
+## 15. Multiple imputation sensitivity analysis
+
+### 15.1. Assess missing covariate data
+
+```{r}
+# Count missing values for each adjustment covariate
+colSums(is.na(final_analytic_BMI[c(covariates, "BMI")]))
+
+# Retrieve walking ability information for the eligible cohort
+walking_code <- prepared$birth_data$walking_raw[
+  match(final_analytic_BMI$SEQNUM, prepared$birth_data$SEQNUM)
+]
+
+# Examine whether missing physical activity data are related to walking ability
+table(walking_code,
+      is.na(final_analytic_BMI$recreational_activity),
+      useNA = "ifany")
+
+table(walking_code,
+      is.na(final_analytic_BMI$nonrecreational_activity),
+      useNA = "ifany")
+```
+### 15.2. Prepare the imputation dataset and examine missing-data patterns
+
+```{r}
+pacman::p_load(VIM, mice, lattice)
+
+# Restrict the imputation dataset to eligible participants
+# and retain variables required for the analysis
+imputation_data_BMI <- final_analytic_BMI[
+  walking_code %in% "1",
+  c("multivitamin_use", "incident_CHD", "followup_days",
+    covariates, "BMI")
+]
+
+# Convert categorical variables to factors for multiple imputation
+imputation_data_BMI <- imputation_data_BMI %>%
+  mutate(across(
+    c(sex, education, income, smoking_status,
+      recreational_activity, nonrecreational_activity),
+    as.factor
+  ))
+
+# Determine the number of participants and incident CHD events
+nrow(imputation_data_BMI)
+sum(imputation_data_BMI$incident_CHD == 1)
+
+# Count missing values for each variable
+colSums(is.na(imputation_data_BMI))
+
+# Examine the patterns of missing data across variables
+md.pattern(imputation_data_BMI, rotate.names = TRUE)
+
+# Examine the relationship between dietary consumption
+# and BMI according to their missingness
+marginplot(
+  imputation_data_BMI %>%
+    dplyr::select(fruitveg_weekly, BMI),
+  cex = 1,
+  cex.lab = 1,
+  cex.numbers = 0.7,
+  pch = 20
+)
+
+# Compare age distributions according to missingness
+# in other covariates
+pbox(
+  imputation_data_BMI %>%
+    dplyr::select(age_baseline, education, income,
+                  smoking_status, fruitveg_weekly,
+                  recreational_activity,
+                  nonrecreational_activity, BMI),
+  pos = 1
+)
+```
+
+
+
+### 15.3. Prepare predictors and methods for multiple imputation
+
+```{r}
+library(mice)
+
+# Calculate the Nelson-Aalen cumulative hazard
+imputation_data_BMI$cumulative_hazard <- mice::nelsonaalen(
+  imputation_data_BMI,
+  followup_days,
+  incident_CHD
+)
+
+# Create additional predictors to help account for time-varying effects
+imputation_data_BMI$event_time <- with(
+  imputation_data_BMI,
+  incident_CHD * followup_days / 365.25
+)
+
+imputation_data_BMI$weighted_hazard <- with(
+  imputation_data_BMI,
+  cumulative_hazard * followup_days / 365.25
+)
+
+# Specify imputation methods based on variable types
+imputation_methods_BMI <- mice::make.method(imputation_data_BMI)
+
+# Create the predictor matrix
+predictor_matrix_BMI <- mice::make.predictorMatrix(imputation_data_BMI)
+
+# Exclude raw follow-up time as a predictor
+predictor_matrix_BMI[, "followup_days"] <- 0
+
+# Display the selected imputation methods and predictors
+imputation_methods_BMI
+predictor_matrix_BMI
+```
+### 15.4. Perform multiple imputation
+
+```{r}
+# Restore the original variable order for reproducibility
+imputation_order <- c(
+  "multivitamin_use", "incident_CHD", "followup_days",
+  "age_baseline", "sex", "education", "smoking_status",
+  "income", "fruitveg_weekly", "recreational_activity",
+  "nonrecreational_activity", "BMI", "cumulative_hazard",
+  "event_time", "weighted_hazard"
+)
+
+imputation_data_BMI <- imputation_data_BMI[, imputation_order]
+imputation_methods_BMI <- imputation_methods_BMI[imputation_order]
+predictor_matrix_BMI <- predictor_matrix_BMI[
+  imputation_order, imputation_order
+]
+
+# Reuse verified saved imputations if available
+# Otherwise, generate 20 imputed datasets
+if (file.exists("data/nhefs_imputed_BMI.rds")) {
+  imputed_data_BMI <- readRDS("data/nhefs_imputed_BMI.rds")
+
+  stopifnot(
+    isTRUE(all.equal(imputed_data_BMI$data, imputation_data_BMI)),
+    identical(imputed_data_BMI$method, imputation_methods_BMI),
+    identical(imputed_data_BMI$predictorMatrix, predictor_matrix_BMI),
+    imputed_data_BMI$m == 20,
+    imputed_data_BMI$iteration == 10,
+    imputed_data_BMI$seed == 123
+  )
+} else {
+  imputed_data_BMI <- mice(
+    imputation_data_BMI,
+    m = 20,
+    maxit = 10,
+    method = imputation_methods_BMI,
+    predictorMatrix = predictor_matrix_BMI,
+    seed = 123
+  )
+
+  saveRDS(imputed_data_BMI, "data/nhefs_imputed_BMI.rds")
+}
+```
+
+### 15.5. Assess multiple imputation diagnostics
+
+```{r}
+# Examine trace plots to assess convergence of the imputation chains
+plot(imputed_data_BMI)
+
+# Examine any problems recorded during multiple imputation
+imputed_data_BMI$loggedEvents
+```
+### 15.5. Assess the quality of multiple imputation
+
+```{r}
+# Examine convergence across imputation iterations
+plot(imputed_data_BMI)
+
+# Check for problems recorded during multiple imputation
+imputed_data_BMI$loggedEvents
+
+# Compare observed and imputed BMI distributions
+densityplot(imputed_data_BMI, ~ BMI)
+
+# Compare observed and imputed dietary consumption distributions
+densityplot(imputed_data_BMI, ~ fruitveg_weekly)
+
+# Examine the distribution of BMI across the 20 imputations
+stripplot(imputed_data_BMI, BMI ~ .imp, pch = 20)
+
+# Examine dietary consumption across the 20 imputations
+stripplot(imputed_data_BMI, fruitveg_weekly ~ .imp, pch = 20)
+```
+
+
+### 15.6. Inspect imputed categorical values
+
+```{r}
+# Identify categorical variables with imputed values
+categorical_imputed <- c(
+  "education", "income", "smoking_status",
+  "recreational_activity", "nonrecreational_activity"
+)
+
+# Summarize the distribution of imputed categorical values
+lapply(
+  imputed_data_BMI$imp[categorical_imputed],
+  function(x) {
+    round(
+      prop.table(table(unlist(lapply(x, as.character)))) * 100,
+      2
+    )
+  }
+)
+```
+### 15.7. Fit the primary Cox model across imputed datasets
+
+```{r}
+# Load previously saved models to avoid repeating computationally intensive fitting
+if (file.exists("data/nhefs_cox_imputed_BMI.rds")) {
+
+  saved_models_BMI <- readRDS("data/nhefs_cox_imputed_BMI.rds")
+
+  # Verify that the saved models correspond to the current imputation data
+  stopifnot(
+    identical(saved_models_BMI$data, imputed_data_BMI$data),
+    identical(saved_models_BMI$imp, imputed_data_BMI$imp)
+  )
+
+  cox_imputed_BMI <- saved_models_BMI$models
+
+} else {
+
+  # Fit the primary Cox model separately in each imputed dataset
+  cox_imputed_BMI <- vector("list", imputed_data_BMI$m)
+
+  for (i in seq_len(imputed_data_BMI$m)) {
+
+    completed_data_BMI <- mice::complete(imputed_data_BMI, i)
+
+    fit <- coxph(
+      Surv(followup_days, incident_CHD) ~
+        multivitamin_use +
+        splines::ns(age_baseline, df = 3) +
+        factor(sex) + education + smoking_status +
+        income + fruitveg_weekly +
+        recreational_activity + nonrecreational_activity +
+        BMI + tt(BMI),
+      data = completed_data_BMI,
+      tt = function(x, t, ...) {
+        x * (t / 365.25)
+      },
+      ties = "efron",
+      model = FALSE,
+      x = FALSE,
+      y = FALSE
+    )
+
+    # Remove large components not required for pooling
+    fit$residuals <- NULL
+    fit$linear.predictors <- NULL
+
+    cox_imputed_BMI[[i]] <- fit
+  }
+
+  # Save fitted models and their associated imputation data
+  saveRDS(
+    list(
+      models = cox_imputed_BMI,
+      data = imputed_data_BMI$data,
+      imp = imputed_data_BMI$imp
+    ),
+    "data/nhefs_cox_imputed_BMI.rds"
+  )
+}
+
+# Verify the number of fitted models
+length(cox_imputed_BMI)
+
+# Verify sample sizes and CHD event counts across all models
+unique(sapply(cox_imputed_BMI, function(x) x$n))
+unique(sapply(cox_imputed_BMI, function(x) x$nevent))
+```
+### 15.8. Pool the Cox regression estimates
+
+```{r}
+# Combine the fitted Cox models using Rubin's rules
+pooled_cox_BMI <- mice::pool(
+  mice::as.mira(cox_imputed_BMI)
+)
+
+# Obtain pooled hazard ratios, 95% confidence intervals and p-values
+mi_results <- summary(
+  pooled_cox_BMI,
+  conf.int = TRUE,
+  exponentiate = TRUE
+)
+
+mi_results
+
+# Extract the pooled estimate for multivitamin use
+subset(mi_results, term == "multivitamin_use")
+```
+## 16. Main and sensitivity regression results (Table 3)
+
+### 16.1. Extract complete-case regression results
+
+```{r}
+# Create a function to extract the multivitamin association from each Cox model
+extract_cox <- function(model, model_name) {
+
+  results <- summary(model)
+
+  data.frame(
+    Model = model_name,
+    N = model$n,
+    Events = model$nevent,
+    HR = results$conf.int["multivitamin_use", "exp(coef)"],
+    Lower_CI = results$conf.int["multivitamin_use", "lower .95"],
+    Upper_CI = results$conf.int["multivitamin_use", "upper .95"],
+    P_value = results$coefficients["multivitamin_use", "Pr(>|z|)"]
+  )
+}
+
+# Combine the main models and complete-case sensitivity analyses
+table3_results <- rbind(
+  extract_cox(cox_model1, "Model 1: Unadjusted"),
+  extract_cox(cox_model2_age_spline, "Model 2: Partially adjusted"),
+  extract_cox(cox_model3_BMI_time, "Model 3: Fully adjusted"),
+  extract_cox(cox_model3_age_categorical, "Age as a categorical variable"),
+  extract_cox(cox_model3_fruitveg_sensitivity, "Excluding extreme dietary values"),
+  extract_cox(cox_model3_BMI_sensitivity, "Excluding extreme BMI values"),
+  extract_cox(cox_model3_measured_weight, "Measured weight only")
+)
+
+table3_results
+```
+### 16.2. Add multiple imputation results
+
+```{r}
+# Extract the pooled estimate for multivitamin use
+mi_exposure <- subset(
+  mi_results,
+  term == "multivitamin_use"
+)
+
+# Create a row for the multiple imputation analysis
+mi_row <- data.frame(
+  Model = "Multiple imputation",
+  N = cox_imputed_BMI[[1]]$n,
+  Events = cox_imputed_BMI[[1]]$nevent,
+  HR = mi_exposure$estimate,
+  Lower_CI = mi_exposure$conf.low,
+  Upper_CI = mi_exposure$conf.high,
+  P_value = mi_exposure$p.value
+)
+
+# Combine the main and all sensitivity analysis results
+table3_final <- rbind(table3_results, mi_row)
+
+table3_final
+```
+## 17. Session information
+
+```{r}
+# Document the R environment and package versions for reproducibility
+sessionInfo()
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
